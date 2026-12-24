@@ -2,6 +2,11 @@
 
 ![Agent Observability Steroid](assets/hero.svg)
 
+**Find the slow, expensive span in an agent trace — without uploading the trace.**
+
+> Proof: waterfall timeline, p50–p99 latency, cost/token breakdowns by model and tool, critical path and anomaly detection, all parsed locally.
+> **Try it: open `index.html`, paste a trace, open the slowest span.**
+
 ## Problem
 
 When an agent run is slow, expensive or failing, the evidence is in its trace — but traces contain prompts and user data you should not paste into random websites, and hosted observability platforms are heavy when you just need an answer now.
@@ -44,4 +49,3 @@ The tests extract the real engine embedded in `index.html` and verify it directl
 ## Honest limits
 
 Analysis is descriptive, not causal: it shows where time, errors and money went, not why. It does not connect to tracing backends, stream live data, or send alerts. Timestamps and durations are treated as milliseconds — mixed units in the input will skew percentiles. The anomaly rule is a simple heuristic; tune your judgement to your workload.
-
