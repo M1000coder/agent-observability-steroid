@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Observability Steroid — local-first agent tool</title><meta name="description" content="Analyze AI agent traces and logs locally: waterfall timeline, latency percentiles, cost/token breakdowns by model and tool, error and anomaly detection — without uploading sensitive traces anywhere.">
+<style>:root{--acc:#1d4ed8;--acc2:#0ea5e9;--bg:#f4f6fb;--card:#fff;--ink:#14213d;--mut:#5b6b82;--line:#d9e1ee;--field:#fff;--soft:#eaf0fa}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+a{color:var(--acc)}:focus-visible{outline:3px solid var(--acc2);outline-offset:2px;border-radius:4px}
+.skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:#fff;color:#000;padding:8px;z-index:9}
+header{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;padding:28px 20px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 16px}header h1{margin:0 0 6px;font-size:clamp(1.6rem,4vw,2.6rem)}header p{margin:0;opacity:.95;max-width:760px}
+main{padding:20px 0 48px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 4px 20px rgba(0,0,0,.06);margin-bottom:16px}
+.card h2{margin-top:0;font-size:1.15rem}.card h3{margin-bottom:6px}
+label{display:block;font-weight:600;margin:10px 0 4px}input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit}
+textarea{min-height:110px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem}
+button{background:var(--acc);color:#fff;border:0;padding:10px 16px;border-radius:10px;font:inherit;font-weight:700;cursor:pointer;margin:6px 6px 6px 0}
+button.secondary{background:transparent;color:var(--acc);border:2px solid var(--acc)}button.danger{background:#b91c1c}button:hover{filter:brightness(1.1)}
+.row{display:flex;flex-wrap:wrap;gap:10px}.row>*{flex:1;min-width:140px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.stat{background:var(--soft);border-radius:12px;padding:12px}.stat b{display:block;font-size:1.35rem}.stat span{font-size:.82rem;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:.92rem}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.tbl{overflow-x:auto}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;background:var(--soft);font-size:.78rem;font-weight:700}
+.err{color:#b91c1c}.warn{color:#b45309}.ok{color:#15803d}.mut{color:var(--mut)}pre{background:#0f172a;color:#e2e8f0;padding:14px;border-radius:12px;overflow:auto;max-height:420px;font-size:.85rem}
+.bar{height:12px;background:var(--soft);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2))}
+ul.tight{margin:6px 0;padding-left:20px}footer{padding:24px;text-align:center;color:var(--mut)}
+@media(max-width:640px){button{width:100%;margin-right:0}.card{padding:14px}}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#131c2e;--ink:#e8eef7;--mut:#a7b4c6;--line:#2a3850;--field:#0f172a;--soft:#1b2942}}
+</style></head>
+<body><a class="skip" href="#main">Skip to main content</a>
+<header><div class="wrap"><h1>Agent Observability Steroid</h1><p>Analyze AI agent traces and logs locally: waterfall timeline, latency percentiles, cost/token breakdowns by model and tool, error and anomaly detection — without uploading sensitive traces anywhere.</p><p><span class="badge">100% local</span> <span class="badge">No account</span> <span class="badge">No network calls</span></p></div></header>
+<main id="main" class="wrap">
+<section class="card"><h2>1 · Paste or import a trace</h2>
+<p class="mut">Accepts a JSON array of spans, JSONL (one span per line), OpenTelemetry-style fields (spanId/parentSpanId/durationMs), or plain log lines with <code>key=value</code> pairs. Nothing leaves your browser — traces often contain sensitive prompts, which is exactly why this runs locally.</p>
+<label for="traceInput">Trace / log input</label><textarea id="traceInput" style="min-height:170px" placeholder='[{"id":"1","name":"llm.plan","start":0,"duration":820,"model":"model-large","tokens":1400,"cost":0.02}]'></textarea>
+<button id="analyzeBtn">Analyze trace</button>
+<button class="secondary" id="sampleBtn">Load sample trace</button>
+<button class="secondary" id="exportBtn">Export spans JSON</button>
+<label for="importFile">Import trace file (.json / .jsonl / .log / .txt)</label>
+<input type="file" id="importFile" accept=".json,.jsonl,.log,.txt">
+<p id="parseMsg" role="status"></p></section>
+<section class="card"><h2>2 · Overview</h2><div class="stats" id="stats"></div>
+<p id="critPath"></p><h3>Anomalies &amp; errors</h3><ul class="tight" id="alerts"></ul></section>
+<section class="card"><h2>3 · Waterfall</h2><div id="waterfall" role="img" aria-label="Trace waterfall timeline"></div></section>
+<section class="card"><h2>4 · Breakdowns</h2>
+<h3>By operation (slowest p95 first)</h3><div class="tbl"><table aria-label="By operation"><thead><tr><th>Name</th><th>Count</th><th>Errors</th><th>p50</th><th>p95</th><th>Tokens</th><th>Cost</th></tr></thead><tbody id="byName"></tbody></table></div>
+<h3>By model</h3><div class="tbl"><table aria-label="By model"><thead><tr><th>Model</th><th>Calls</th><th>Errors</th><th>p50</th><th>p95</th><th>Tokens</th><th>Cost</th></tr></thead><tbody id="byModel"></tbody></table></div>
+<h3>By tool</h3><div class="tbl"><table aria-label="By tool"><thead><tr><th>Tool</th><th>Calls</th><th>Errors</th><th>p50</th><th>p95</th><th>Tokens</th><th>Cost</th></tr></thead><tbody id="byTool"></tbody></table></div></section>
+<section class="card"><h2>5 · Span explorer</h2>
+<div class="row"><div><label for="qText">Search name / model / tool / error</label><input id="qText" placeholder="e.g. search"></div>
+<div><label for="qStatus">Status</label><select id="qStatus"><option value="all">All</option><option value="ok">OK</option><option value="error">Error</option></select></div>
+<div><label for="qMin">Min duration (ms)</label><input id="qMin" type="number" value="0" min="0"></div></div>
+<button id="filterBtn">Filter spans</button><button class="secondary" id="copySummaryBtn">Copy summary</button>
+<div class="tbl"><table aria-label="Spans"><thead><tr><th>Span</th><th>Type</th><th>Start offset</th><th>Duration</th><th>Status</th><th>Tokens</th><th>Cost</th></tr></thead><tbody id="spanRows"></tbody></table></div></section>
+
+<section class="card" aria-label="About and limits"><h2>Honest limits</h2><p class="mut" id="limits"></p>
+<p class="mut">Everything runs in your browser. Your data is stored only in this browser's localStorage and leaves the device only if you export or copy it yourself.</p></section>
+</main><footer>Agent Observability Steroid · Free &amp; open source · Works offline after first load — just open this file.</footer>
+<div id="live" aria-live="polite" class="mut" style="text-align:center"></div>
+<script>
+/*ENGINE_START*/
+
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function num(v){const n=parseFloat(v);return isFinite(n)?n:0;}
+function normalizeSpan(raw,i){
+  if(!raw||typeof raw!=='object')return null;
+  const start=raw.start!=null?num(raw.start):raw.startTime!=null?num(raw.startTime)
+    :raw.timestamp!=null?(isNaN(Date.parse(raw.timestamp))?num(raw.timestamp):Date.parse(raw.timestamp)):0;
+  let duration=raw.duration!=null?num(raw.duration):raw.durationMs!=null?num(raw.durationMs)
+    :raw.latency!=null?num(raw.latency):raw.latencyMs!=null?num(raw.latencyMs):null;
+  const end=raw.end!=null?num(raw.end):raw.endTime!=null?num(raw.endTime):null;
+  if(duration==null)duration=end!=null?Math.max(0,end-start):0;
+  const status=String(raw.status||(raw.error?'error':'ok')).toLowerCase();
+  return {id:String(raw.id||raw.spanId||raw.span_id||('span-'+i)),
+    parentId:raw.parentId||raw.parent_id||raw.parentSpanId||null,
+    name:String(raw.name||raw.operation||raw.tool||raw.model||'unnamed'),
+    type:String(raw.type||raw.kind||(raw.tool?'tool':raw.model?'llm':'span')),
+    model:raw.model||null,tool:raw.tool||null,start,duration,
+    end:start+duration,status:(status==='error'||status==='failed'||raw.error)?'error':'ok',
+    error:raw.error?String(raw.error.message||raw.error):null,
+    tokens:num(raw.tokens!=null?raw.tokens:(raw.usage&&(raw.usage.total_tokens||raw.usage.totalTokens))||0),
+    inputTokens:num(raw.inputTokens||(raw.usage&&raw.usage.input_tokens)||0),
+    outputTokens:num(raw.outputTokens||(raw.usage&&raw.usage.output_tokens)||0),
+    cost:num(raw.cost||0),message:raw.message||null};
+}
+function parseTraces(text){
+  text=(text||'').trim();if(!text)return {spans:[],format:'empty',errors:['Nothing to parse — paste a trace or load the sample.']};
+  const errors=[];
+  // JSON array or object
+  try{const d=JSON.parse(text);
+    const arr=Array.isArray(d)?d:(d.spans||d.traces||d.events||[d]);
+    const spans=arr.map(normalizeSpan).filter(Boolean);
+    if(spans.length)return {spans,format:'json',errors};
+  }catch(e){/* fall through */}
+  // JSONL
+  const lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
+  const jsonl=[];let jsonlOk=0;
+  lines.forEach((l,i)=>{try{const s=normalizeSpan(JSON.parse(l),i);if(s){jsonl.push(s);jsonlOk++;}}catch(e){}});
+  if(jsonlOk>=Math.max(1,lines.length*0.6))return {spans:jsonl,format:'jsonl',errors};
+  // Plain log lines: [timestamp] LEVEL message key=value ...
+  const spans=[];let clock=0;
+  lines.forEach((l,i)=>{
+    const kv={};let m;const re=/(\w+)=("[^"]*"|\S+)/g;
+    while((m=re.exec(l)))kv[m[1]]=m[2].replace(/^"|"$/g,'');
+    const level=(l.match(/\b(ERROR|WARN|WARNING|INFO|DEBUG|FATAL)\b/i)||[])[1]||'INFO';
+    const ts=l.match(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?/);
+    const start=ts?Date.parse(ts[0].replace(' ','T')):clock;
+    const duration=num(kv.duration||kv.durationMs||kv.latency||kv.ms||0);
+    clock=Math.max(clock,start+duration);
+    spans.push(normalizeSpan({id:kv.id||kv.span||('log-'+i),parentId:kv.parent||null,
+      name:kv.name||kv.tool||kv.model||l.replace(/^\S+\s+\S+\s+/,'').slice(0,60),
+      type:kv.type||(kv.tool?'tool':kv.model?'llm':'log'),model:kv.model,tool:kv.tool,
+      start,duration,status:/error|fatal/i.test(level)?'error':'ok',
+      tokens:kv.tokens,cost:kv.cost,message:l},i));
+  });
+  if(!spans.length)errors.push('Could not parse any spans from the input.');
+  return {spans,format:'log',errors};
+}
+function pct(sorted,p){if(!sorted.length)return 0;
+  const idx=Math.min(sorted.length-1,Math.ceil(p/100*sorted.length)-1);return sorted[Math.max(0,idx)];}
+function latencyStats(values){
+  const s=[...values].sort((a,b)=>a-b);
+  const mean=s.length?s.reduce((a,b)=>a+b,0)/s.length:0;
+  const sd=s.length?Math.sqrt(s.reduce((a,b)=>a+(b-mean)**2,0)/s.length):0;
+  return {count:s.length,mean,sd,min:s[0]||0,max:s[s.length-1]||0,
+    p50:pct(s,50),p90:pct(s,90),p95:pct(s,95),p99:pct(s,99)};
+}
+function groupBy(spans,keyFn){
+  const groups={};
+  spans.forEach(s=>{const k=keyFn(s);if(k==null)return;
+    groups[k]=groups[k]||{name:k,count:0,errors:0,durations:[],tokens:0,cost:0};
+    const g=groups[k];g.count++;if(s.status==='error')g.errors++;
+    g.durations.push(s.duration);g.tokens+=s.tokens||0;g.cost+=s.cost||0;});
+  return Object.values(groups).map(g=>({...g,errorRate:g.count?g.errors/g.count:0,
+    latency:latencyStats(g.durations),durations:undefined}))
+    .sort((a,b)=>b.latency.p95-a.latency.p95);
+}
+function buildTree(spans){
+  const byId=new Map(spans.map(s=>[s.id,{...s,children:[]}]));
+  const roots=[];
+  byId.forEach(n=>{if(n.parentId&&byId.has(n.parentId)&&n.parentId!==n.id)byId.get(n.parentId).children.push(n);
+    else roots.push(n);});
+  const sortRec=n=>{n.children.sort((a,b)=>a.start-b.start);n.children.forEach(sortRec);};
+  roots.sort((a,b)=>a.start-b.start);roots.forEach(sortRec);
+  return roots;
+}
+function flattenTree(roots){
+  const rows=[];const walk=(n,depth)=>{rows.push({...n,depth,children:undefined});
+    n.children.forEach(c=>walk(c,depth+1));};
+  roots.forEach(r=>walk(r,0));return rows;
+}
+function criticalPath(spans){
+  const roots=buildTree(spans);let best=[];
+  const walk=(n,path)=>{const p=[...path,n];
+    if(!n.children.length){const total=p.reduce((s,x)=>s+x.duration,0);
+      if(total>best.reduce((s,x)=>s+x.duration,0))best=p;}
+    n.children.forEach(c=>walk(c,p));};
+  roots.forEach(r=>walk(r,[]));
+  return best.map(s=>s.id);
+}
+function analyzeTraces(spans){
+  if(!spans||!spans.length)return {count:0,errors:0,errorRate:0,totalDuration:0,totalTokens:0,totalCost:0,
+    latency:latencyStats([]),byName:[],byModel:[],byTool:[],slowest:[],anomalies:[],errorSpans:[],criticalPath:[],rows:[]};
+  const minStart=Math.min(...spans.map(s=>s.start));
+  const maxEnd=Math.max(...spans.map(s=>s.end));
+  const errors=spans.filter(s=>s.status==='error');
+  const latency=latencyStats(spans.map(s=>s.duration));
+  const threshold=Math.max(latency.mean+2*latency.sd,latency.p50*3);
+  const anomalies=spans.filter(s=>s.duration>threshold&&s.duration>0)
+    .sort((a,b)=>b.duration-a.duration)
+    .map(s=>({id:s.id,name:s.name,duration:s.duration,reason:'duration '+Math.round(s.duration)+'ms exceeds anomaly threshold '+Math.round(threshold)+'ms (mean+2σ / 3× median)'}));
+  const rows=flattenTree(buildTree(spans)).map(r=>({...r,offset:r.start-minStart,
+    widthPct:maxEnd>minStart?Math.max(0.5,r.duration/(maxEnd-minStart)*100):100,
+    offsetPct:maxEnd>minStart?(r.start-minStart)/(maxEnd-minStart)*100:0}));
+  return {count:spans.length,errors:errors.length,errorRate:errors.length/spans.length,
+    totalDuration:maxEnd-minStart,minStart,maxEnd,
+    totalTokens:spans.reduce((s,x)=>s+(x.tokens||x.inputTokens+x.outputTokens||0),0),
+    totalCost:spans.reduce((s,x)=>s+(x.cost||0),0),
+    latency,byName:groupBy(spans,s=>s.name),byModel:groupBy(spans,s=>s.model),
+    byTool:groupBy(spans,s=>s.tool),
+    slowest:[...spans].sort((a,b)=>b.duration-a.duration).slice(0,10),
+    anomalies,errorSpans:errors,criticalPath:criticalPath(spans),rows,
+    selfTime:spans.reduce((s,x)=>s+x.duration,0)};
+}
+function filterSpans(spans,q){
+  q=q||{};const text=(q.text||'').toLowerCase();
+  return spans.filter(s=>
+    (!text||(s.name+' '+(s.model||'')+' '+(s.tool||'')+' '+(s.error||'')).toLowerCase().includes(text))&&
+    (!q.status||q.status==='all'||s.status===q.status)&&
+    (!q.type||q.type==='all'||s.type===q.type)&&
+    (q.minDuration==null||s.duration>=q.minDuration));
+}
+function generateSampleTrace(seed){
+  const rand=mulberry32(seed||42);const spans=[];let t=0;let id=0;
+  const add=(name,type,dur,parent,extra)=>{const s={id:'s'+(++id),parentId:parent,name,type,
+    start:t,duration:Math.round(dur),status:'ok',tokens:0,cost:0,...(extra||{})};
+    spans.push(s);return s;};
+  const root=add('agent.run','agent',0,null);
+  const plan=add('llm.plan','llm',600+rand()*500,root.id,{model:'model-large',tokens:1400,cost:0.021});t+=plan.duration;
+  ['search_web','search_docs','calculator'].forEach(tool=>{
+    const s=add('tool.'+tool,'tool',200+rand()*1400,root.id,{tool});
+    if(tool==='search_web'&&rand()>0.3){s.status='error';s.error='timeout after 2000ms';}
+    t+=Math.min(s.duration,500);});
+  const read=add('llm.read','llm',1500+rand()*1600,root.id,{model:'model-large',tokens:8200,cost:0.11});t+=read.duration;
+  const draft=add('llm.draft','llm',900+rand()*900,root.id,{model:'model-small',tokens:2600,cost:0.018});t+=draft.duration;
+  const slow=add('tool.fetch_page','tool',4200+rand()*2000,root.id,{tool:'fetch_page'});t+=slow.duration;
+  const check=add('llm.verify','llm',500+rand()*400,root.id,{model:'model-small',tokens:1100,cost:0.008});t+=check.duration;
+  root.duration=t;
+  spans.forEach(s=>{s.end=s.start+s.duration;});
+  return spans;
+}
+
+/*ENGINE_END*/
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const say=m=>{ $('live').textContent=m; };
+function download(name,text,type='application/json'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
+async function copyText(t){try{await navigator.clipboard.writeText(t);say('Copied to clipboard.');}catch(e){say('Copy failed — select the text manually.');}}
+function importFile(input,cb){const f=input.files[0];if(!f)return;f.text().then(cb);input.value='';}
+
+const KEY='agent-observability-steroid-v1';let spans=[];
+$('limits').textContent='Analysis is descriptive: percentiles, grouping and a simple anomaly rule (mean + 2 standard deviations, or 3× the median). It does not connect to your tracing backend, send alerts, or prove root cause — it helps you find where to look. Timestamps are treated as milliseconds; mixed units will skew results.';
+try{const s=localStorage.getItem(KEY);if(s)$('traceInput').value=s;}catch(e){}
+function stat(v,l){return `<div class="stat"><b>${v}</b><span>${l}</span></div>`;}
+const ms=x=>Math.round(x)+'ms';
+function groupRows(groups){return groups.length?groups.map(g=>`<tr><td>${esc(g.name)}</td><td>${g.count}</td>
+ <td>${g.errors} (${Math.round(g.errorRate*100)}%)</td><td>${ms(g.latency.p50)}</td><td>${ms(g.latency.p95)}</td>
+ <td>${g.tokens.toLocaleString()}</td><td>$${g.cost.toFixed(3)}</td></tr>`).join('')
+ :'<tr><td colspan="7" class="mut">No data.</td></tr>';}
+function render(){
+ const a=analyzeTraces(spans);
+ $('stats').innerHTML=stat(a.count,'Spans')+stat(ms(a.totalDuration),'Total wall time')
+  +stat(a.errors+' ('+Math.round(a.errorRate*100)+'%)','Errors')
+  +stat(ms(a.latency.p50),'Median span')+stat(ms(a.latency.p95),'p95 span')
+  +stat(a.totalTokens.toLocaleString(),'Total tokens')+stat('$'+a.totalCost.toFixed(3),'Total cost');
+ $('critPath').innerHTML='<b>Critical path:</b> '+(a.criticalPath.map(id=>{
+   const s=spans.find(x=>x.id===id);return `<span class="badge">${esc(s?s.name:id)}</span>`;}).join(' → ')||'—');
+ const alerts=[...a.anomalies.map(x=>`<li class="warn"><b>Slow:</b> ${esc(x.name)} — ${esc(x.reason)}</li>`),
+   ...a.errorSpans.map(s=>`<li class="err"><b>Error:</b> ${esc(s.name)}${s.error?' — '+esc(s.error):''}</li>`)];
+ $('alerts').innerHTML=alerts.length?alerts.join(''):'<li class="ok">✓ No anomalies or errors detected.</li>';
+ $('waterfall').innerHTML=a.rows.map(r=>`<div style="display:flex;align-items:center;gap:8px;margin:3px 0">
+   <span style="flex:0 0 34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:${r.depth*16}px" title="${esc(r.name)}">${esc(r.name)}</span>
+   <span style="flex:1;position:relative;height:16px;background:var(--soft);border-radius:4px">
+   <span style="position:absolute;left:${r.offsetPct}%;width:${r.widthPct}%;height:100%;border-radius:4px;background:${r.status==='error'?'#dc2626':'linear-gradient(90deg,var(--acc),var(--acc2))'}"></span></span>
+   <span class="mut" style="flex:0 0 70px">${ms(r.duration)}</span></div>`).join('')||'<p class="mut">No spans yet.</p>';
+ $('byName').innerHTML=groupRows(a.byName);$('byModel').innerHTML=groupRows(a.byModel);$('byTool').innerHTML=groupRows(a.byTool);
+ renderSpans(spans);return a;
+}
+function renderSpans(list){
+ const min=spans.length?Math.min(...spans.map(s=>s.start)):0;
+ $('spanRows').innerHTML=list.map(s=>`<tr><td>${esc(s.name)}${s.error?'<br><span class="err">'+esc(s.error)+'</span>':''}</td>
+ <td>${esc(s.type)}</td><td>${ms(s.start-min)}</td><td>${ms(s.duration)}</td>
+ <td>${s.status==='error'?'<span class="err"><b>error</b></span>':'ok'}</td>
+ <td>${(s.tokens||0).toLocaleString()}</td><td>$${(s.cost||0).toFixed(3)}</td></tr>`).join('')
+ ||'<tr><td colspan="7" class="mut">No spans match.</td></tr>';
+}
+function analyzeInput(){
+ const r=parseTraces($('traceInput').value);spans=r.spans;
+ try{localStorage.setItem(KEY,$('traceInput').value);}catch(e){}
+ $('parseMsg').innerHTML=r.spans.length?`<span class="ok">✓ Parsed ${r.spans.length} spans (${esc(r.format)} format).</span>`
+  :'<span class="err">✗ '+r.errors.map(esc).join(' ')+'</span>';
+ render();say('Trace analyzed: '+r.spans.length+' spans.');
+}
+$('analyzeBtn').onclick=analyzeInput;
+$('sampleBtn').onclick=()=>{$('traceInput').value=JSON.stringify(generateSampleTrace(42),null,2);analyzeInput();};
+$('importFile').addEventListener('change',e=>importFile(e.target,t=>{$('traceInput').value=t;analyzeInput();}));
+$('exportBtn').onclick=()=>download('spans.json',JSON.stringify(spans,null,2));
+$('filterBtn').onclick=()=>{const list=filterSpans(spans,{text:$('qText').value,status:$('qStatus').value,minDuration:+$('qMin').value||0});
+ renderSpans(list);say(list.length+' spans match.');};
+$('copySummaryBtn').onclick=()=>{const a=analyzeTraces(spans);
+ copyText(`Trace: ${a.count} spans, ${ms(a.totalDuration)} wall time, ${a.errors} errors (${Math.round(a.errorRate*100)}%), p50 ${ms(a.latency.p50)}, p95 ${ms(a.latency.p95)}, ${a.totalTokens} tokens, $${a.totalCost.toFixed(3)}. Slowest: ${a.slowest.slice(0,3).map(s=>s.name+' '+ms(s.duration)).join(', ')}`);};
+if($('traceInput').value)analyzeInput();else $('sampleBtn').click();
+
+</script></body></html>
